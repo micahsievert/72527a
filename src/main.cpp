@@ -48,9 +48,12 @@ const int clawMotorPort = -19; // negative port
 const int leftTogglePort = 14;
 const int rightTogglePort = -21; 
 
+const int distanceSensorPort = 2;
+
 const int interialPort = 1;
 const int verticalRotationPort = 9;
 const int horizontalRotationPort = -10; // negative port
+
 
 
 
@@ -69,6 +72,7 @@ pros::Imu imu_sensor(interialPort);
 pros::Rotation vertical_rotation(verticalRotationPort);
 pros::Rotation horizontal_rotation(horizontalRotationPort);
 pros::adi::AnalogIn lineSensor('G');
+pros::Distance distanceSensor(distanceSensorPort);
 lemlib::TrackingWheel vertical_tracking(&vertical_rotation,1.97,-3.25); 
 lemlib::TrackingWheel horizontal_tracking(&horizontal_rotation,1.97,4.156);
 
@@ -521,6 +525,13 @@ void opcontrol() { // Driver control
 				drivetrain.getShifterState() == ShifterState::highSpeed
 					? "SPEED" : "TORQUE",
 				drivetrain.getRPM());
+
+			const std::int32_t distanceMm = distanceSensor.get_distance();
+			if (distanceMm >= 0 && distanceMm <= 2000) {
+				pros::lcd::print(5, "Distance: %d mm (%.1f in)", distanceMm, distanceMm / 25.4);
+			} else {
+				pros::lcd::print(5, "Distance: nothing in range");
+			}
 			
 		} // close debug print block
 		pros::delay(20); // Yield on every driver-control iteration.

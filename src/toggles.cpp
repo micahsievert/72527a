@@ -5,8 +5,8 @@
 namespace {
 constexpr int toggleVelocity = 1000; // RPM.
 constexpr double toggleDegrees = 360.0;
-constexpr double positionTolerance = 3.0;  // Motor degrees.
-constexpr double maxDrift = 45.0;          // If a motor is this far off its target, start fresh from where it is
+constexpr double positionTolerance = 3.0;      // Motor degrees.
+constexpr double maxDrift = 45.0;              // If a motor is this far off its target, start fresh from where it is
 constexpr std::uint32_t cycleTimeoutMs = 1000; // Give up on a cycle after this long
 }
 
@@ -24,18 +24,26 @@ void Toggles::initialize() {
 void Toggles::toggleOnce() {
     const double leftPosition = leftMotor.get_position();
     const double rightPosition = rightMotor.get_position();
-    if (!std::isfinite(leftPosition) || !std::isfinite(rightPosition)) return; // a motor isn't responding
 
-    // First cycle, or a motor drifted / reset its position: start fresh from where it actually is.
-    // (Without this, a motor that briefly loses power resets to 0 and spins many turns to catch up.)
-    if (!targetsInitialized || std::abs(leftTarget - leftPosition) > maxDrift)   leftTarget = leftPosition;
-    if (!targetsInitialized || std::abs(rightTarget - rightPosition) > maxDrift) rightTarget = rightPosition;
-    targetsInitialized = true;
+    // Each side joins the cycle only if its motor is responding.
+    leftActive = std::isfinite(leftPosition);
+    rightActive = std::isfinite(rightPosition);
+    if (!leftActive && !rightActive) return; // neither motor responding: nothing to do
 
-    leftTarget += toggleDegrees;
-    rightTarget += toggleDegrees;
-    leftMotor.move_absolute(leftTarget, toggleVelocity);
-    rightMotor.move_absolute(rightTarget, toggleVelocity);
+    if (leftActive) {
+        // First time, or the motor drifted / reset: start fresh from where it actually is
+        if (!leftInitialized || std::abs(leftTarget - leftPosition) > maxDrift) leftTarget = leftPosition;
+        leftInitialized = true;
+        leftTarget += toggleDegrees;
+        leftMotor.move_absolute(leftTarget, toggleVelocity);
+    }
+    if (rightActive) {
+        if (!rightInitialized || std::abs(rightTarget - rightPosition) > maxDrift) rightTarget = rightPosition;
+        rightInitialized = true;
+        rightTarget += toggleDegrees;
+        rightMotor.move_absolute(rightTarget, toggleVelocity);
+    }
+
     cycleRunning = true;
     cycleStartMs = pros::millis();
 }
@@ -49,26 +57,39 @@ void Toggles::waitUntilDone() {
 
 void Toggles::update(bool pressed) {
     if (cycleRunning) {
-        const double leftPosition = leftMotor.get_position();
-        const double rightPosition = rightMotor.get_position();
-        const bool readingsOk = std::isfinite(leftPosition) && std::isfinite(rightPosition);
+        bool leftDone = true;   // a side that isn't in this cycle counts as done
+        bool rightDone = true;
 
-        // A motor suddenly way off target means it reset mid-cycle: stop it instead of letting it run away
-        const bool motorReset = readingsOk &&
-            (std::abs(leftTarget - leftPosition) > toggleDegrees + maxDrift ||
-             std::abs(rightTarget - rightPosition) > toggleDegrees + maxDrift);
+        if (leftActive) {
+            const double leftPosition = leftMotor.get_position();
+            if (!std::isfinite(leftPosition)) {
+                leftActive = false;                       // dropped out mid-cycle: let the other side finish
+            } else if (std::abs(leftTarget - leftPosition) > toggleDegrees + maxDrift) {
+                leftMotor.move_velocity(0);               // reset mid-cycle: stop it instead of running away
+                leftActive = false;
+            } else {
+                leftDone = std::abs(leftTarget - leftPosition) <= positionTolerance;
+            }
+        }
 
-        const bool done = readingsOk &&
-            std::abs(leftTarget - leftPosition) <= positionTolerance &&
-            std::abs(rightTarget - rightPosition) <= positionTolerance;
+        if (rightActive) {
+            const double rightPosition = rightMotor.get_position();
+            if (!std::isfinite(rightPosition)) {
+                rightActive = false;
+            } else if (std::abs(rightTarget - rightPosition) > toggleDegrees + maxDrift) {
+                rightMotor.move_velocity(0);
+                rightActive = false;
+            } else {
+                rightDone = std::abs(rightTarget - rightPosition) <= positionTolerance;
+            }
+        }
 
         const bool timedOut = pros::millis() - cycleStartMs > cycleTimeoutMs;
-
-        if (motorReset || timedOut) {
-            leftMotor.move_velocity(0);   // stop both and hold where they are
-            rightMotor.move_velocity(0);
-            cycleRunning = false;         // next toggle starts fresh (maxDrift check)
-        } else if (done) {
+        if (timedOut) {
+            if (leftActive) leftMotor.move_velocity(0);   // stop and hold where they are
+            if (rightActive) rightMotor.move_velocity(0);
+            cycleRunning = false;
+        } else if (leftDone && rightDone) {
             cycleRunning = false;
         }
     }
