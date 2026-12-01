@@ -4,7 +4,7 @@
 
 namespace {
 constexpr int toggleVelocity = 1000; // RPM.
-constexpr double toggleDegrees = 360.0;
+constexpr double toggleDegrees = 180.0;
 constexpr double positionTolerance = 3.0;      // Motor degrees.
 constexpr double maxDrift = 45.0;              // If a motor is this far off its target, start fresh from where it is
 constexpr std::uint32_t cycleTimeoutMs = 1000; // Give up on a cycle after this long
