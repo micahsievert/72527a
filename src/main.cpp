@@ -43,12 +43,12 @@ const int liftRotationPort = -13; // negative port
 const int pivotMotorPort = -16; // negative port
 const int pivotRotationPort = 18;
 
-const int clawMotorPort = -19; // negative port
+const int clawMotorPort = -17; // negative port
 
 const int leftTogglePort = 14;
 const int rightTogglePort = -21; 
 
-const int distanceSensorPort = 2;
+const int distanceSensorPort = 12;
 
 const int interialPort = 1;
 const int verticalRotationPort = 9;
@@ -150,18 +150,22 @@ void disabled() {}
 void competition_initialize() {}
 
 // Macro Variables --- VARS --- in degrees, from brain screen
-		double pivotFlatPosition = 384;
+		double pivotFlatPosition = 378;
 		double pivotLoaderPosition = 88;
 		double pivotReleasePosition = 600;
 		
-		double liftScoringPosition = 900;
-		double liftLoaderPosition = 418;
+		double liftScoringPosition = 1200;
+		double liftLoaderPosition = 745;
 		double liftGroundGrabPosition = 465;
 		double liftUpwardMovementOnRelease = 500;
 		double liftTargetAfterScore = 10000;
 		double liftSinglePinScorePosition = 210;
-		double liftNoRiseAbove = 1690; // R1 won't raise the lift above this height
+		double liftNoRiseAbove = 2140; // R1 won't raise the lift above this height
 	  double liftManualScoreRise = 200; // X raises the lift this much when releasing
+		std::uint32_t r1ArmDelayMs = 200;  // R1: how long the lift rises before the arm moves
+		double r1LiftTarget = 0;           // (used by R1, don't edit)
+		std::uint32_t r1StartTime = 0;     // (used by R1, don't edit)
+		bool r1Waiting = false;            // (used by R1, don't edit)
 
 // AUTONOMOUS // // AUTONOMOUS // AUTONOMOUS // AUTONOMOUS //
 // AUTONOMOUS // // AUTONOMOUS // AUTONOMOUS // AUTONOMOUS //
@@ -477,11 +481,22 @@ void opcontrol() { // Driver control
 		
 
 		// Score/Release the cup/pin
-		// Rises 50 to clear the pin, unless already near the top - then scores in place
+		// Rises 100 to clear the pin, unless already near the top - then scores in place
 		} else if (controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_R1)) {
 			const double liftNow = lift.getPosition();
-			const double liftScoreTarget = (liftNow > liftNoRiseAbove) ? liftNow : liftNow + 50;
-			macros.start(liftScoreTarget, pivotReleasePosition, ClawState::releasing);
+			r1LiftTarget = (liftNow > liftNoRiseAbove) ? liftNow : liftNow + 100;
+			macros.cancel();
+			claw.setState(ClawState::releasing);   // claw lets go now
+			claw.update();
+			lift.setTarget(r1LiftTarget);          // lift starts rising now
+			r1StartTime = pros::millis();
+			r1Waiting = true;
+		}
+
+		// 0.2 s later, the arm (pivot) moves
+		if (r1Waiting && pros::millis() - r1StartTime >= r1ArmDelayMs) {
+			r1Waiting = false;
+			macros.start(r1LiftTarget, pivotReleasePosition, ClawState::releasing);
 		}
 
 		// Hold R2 to repeat full cycles; release finishes the current cycle.
