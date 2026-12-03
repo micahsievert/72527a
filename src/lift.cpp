@@ -10,7 +10,7 @@ namespace {
 constexpr double kP = 2.5; // Motor power per degree of position error.
 constexpr double kD = 0.2; // Motor power per degree/second; large gains can cause oscillation.
 constexpr double positionTolerance = 1.5; // Degrees.
-constexpr double maxTargetPosition = 1700.0; // Preset limit; manual movement is unrestricted.
+constexpr double maxTargetPosition = 2200.0; // Preset limit; manual movement is unrestricted.
 }
 
 Lift::Lift(int motorPort, int rotationPort)
