@@ -29,7 +29,7 @@ ASSET(figure8_txt);
 
 // Instantiate Mechanism Objects -- BRAIN PORTS
 const int leftFrontPort = -3; // negative port
-const int leftMiddlePort = 4; // negative port
+const int leftMiddlePort = 4;
 const int leftBackPort = -5; // negative port
 const int rightFrontPort = 8;
 const int rightMiddlePort = -7;
@@ -98,7 +98,7 @@ lemlib::Drivetrain lemlibDrivetrain(
 lemlib::ControllerSettings lateral_controller(
     17,   // kP
     0,    // kI
-    60,   // kD
+    80,   // kD - original: 60
     3,    // anti-windup
     1,    // small error range (in)
     100,  // small error timeout (ms)
@@ -126,22 +126,10 @@ lemlib::Chassis chassis(
 	odom_sensors
 );
 
-void on_center_button() {
-	static bool pressed = false;
-	pressed = !pressed;
-	if (pressed) {
-		//pros::lcd::set_text(2, "I was pressed!");
-		pros::lcd::clear_line(2);
-	} else {
-		pros::lcd::clear_line(2);
-	}
-}
-
 void initialize() { // INIT
 	pros::lcd::initialize();
 	drivetrain.initialize();
 	toggles.initialize();
-	pros::lcd::register_btn1_cb(on_center_button);
 	chassis.calibrate();
 	chassis.setPose(0, 0, 0);
 }
@@ -150,22 +138,27 @@ void disabled() {}
 void competition_initialize() {}
 
 // Macro Variables --- VARS --- in degrees, from brain screen
-		double pivotFlatPosition = 378;
-		double pivotLoaderPosition = 88;
-		double pivotReleasePosition = 600;
-		
-		double liftScoringPosition = 1200;
-		double liftLoaderPosition = 745;
-		double liftGroundGrabPosition = 465;
-		double liftUpwardMovementOnRelease = 500;
-		double liftTargetAfterScore = 10000;
-		double liftSinglePinScorePosition = 210;
-		double liftNoRiseAbove = 2140; // R1 won't raise the lift above this height
-	  double liftManualScoreRise = 200; // X raises the lift this much when releasing
-		std::uint32_t r1ArmDelayMs = 200;  // R1: how long the lift rises before the arm moves
-		double r1LiftTarget = 0;           // (used by R1, don't edit)
-		std::uint32_t r1StartTime = 0;     // (used by R1, don't edit)
-		bool r1Waiting = false;            // (used by R1, don't edit)
+// Pivot presets
+double pivotFlatPosition = 378;
+double pivotLoaderPosition = 88;
+double pivotReleasePosition = 600;
+
+// Lift presets
+double liftScoringPosition = 1200;   // L1
+double liftLoaderPosition = 745;     // L2
+double liftGroundGrabPosition = 465; // auton: grab the stack
+double liftTopPosition = 2150;       // highest safe reading - R1 and X never aim past this
+
+// Button tuning
+double liftR1ScoreRise = 100;        // R1 raises the lift this much when scoring
+double liftManualScoreRise = 200;    // X raises the lift this much when releasing
+std::uint32_t r1ArmDelayMs = 200;    // R1: lift + claw go first, arm moves this much later
+
+// Distance sensor buzz
+std::int32_t pinBuzzMin = 85;        // mm
+std::int32_t pinBuzzMax = 105;       // mm
+std::uint32_t pinRearmMs = 300;      // must be gone this long before it can buzz again
+std::int32_t pinAutonStopMm = 150;   // auton: stop at the stack once the sensor reads this close (mm)
 
 // AUTONOMOUS // // AUTONOMOUS // AUTONOMOUS // AUTONOMOUS //
 // AUTONOMOUS // // AUTONOMOUS // AUTONOMOUS // AUTONOMOUS //
@@ -177,99 +170,92 @@ constexpr bool RUN_RIGHT_SIDE = true;
 
 // Right Side: the original route
 void rightSideAuton() {
-	// set toggle round 1 in motion
-	toggles.toggleOnce();
-
-	// raise the pivot to flat position
-	moveLiftAndPivot(250, pivotFlatPosition, 400);
-
-	// make sure toggle round 1 is done
-	toggles.waitUntilDone();
-
-	// do toggle round 2
-	toggles.toggleOnce();
-	toggles.waitUntilDone();
-
-	// face the goal
-	chassis.turnToHeading(44, 500);
-	chassis.waitUntilDone();
-
-	// turn on the claw
-	claw.setState(ClawState::grabbing);
-	claw.update();
-
-	// Drive up to goal
-	drivetrain.powerMotors(50, 50);
-	wait(1000);
-	drivetrain.powerMotors(0, 0);
-
-	// lower the lift to score the preload pin
-	moveLiftTo(20, 500);
-
-	// release the preload pin
-	claw.setState(ClawState::releasing);
-	claw.update();
-	wait(500);
-
-	// raise lift to height for grabbing next stack
-	moveLiftTo(900, 800);
-	lift.setState(LiftState::hold);
-	lift.update();
-
-	// turn off claw
+// hold the preload
 	claw.setState(ClawState::off);
 	claw.update();
 
-	// back off goal
-	driveRotations(-0.3, 63);
+	// 1. drive straight to the goal at 70 for 1 s, raising the pivot on the way
+	drivetrain.powerMotors(70, 70);
+	moveLiftAndPivot(300, pivotFlatPosition, 400);  // runs while the robot drives (takes ~0.4 s)
+	wait(600);                                      // 0.4 + 0.6 = 1 s of driving
+	drivetrain.powerMotors(0, 0);
+	const lemlib::Pose atGoal = chassis.getPose();  // remember where the goal is
 
-	// face stack
-	chassis.turnToPoint(33.0, 14.2, 1000);
+	// 2. score the preload
+	moveLiftTo(50, 500);
+	claw.setState(ClawState::releasing);
+	claw.update();
+	wait(500);
+	moveLiftTo(900, 800);                           // up to stack-grab height
+	lift.setState(LiftState::hold);
+	lift.update();
+	claw.setState(ClawState::off);
+	claw.update();
+
+	// 3. back off 6 inches (straight back, same heading)
+	const float goalRad = lemlib::degToRad(atGoal.theta);
+	const float backX = atGoal.x - 7 * std::sin(goalRad);
+	const float backY = atGoal.y - 7 * std::cos(goalRad);
+	chassis.moveToPoint(backX, backY, 1000, {.forwards = false, .maxSpeed = 60});
 	chassis.waitUntilDone();
 
-	// quick movement toward stack
-	chassis.moveToPose(26.3, 10.3, 63.8, 2100, {.maxSpeed = 40});
+	// 4. turn 90 degrees left
+	chassis.turnToHeading(atGoal.theta - 90, 1000);
 	chassis.waitUntilDone();
 
-	// finer movement toward stack
-	chassis.moveToPose(33.6, 14.2, 64.9, 3000, {.maxSpeed = 25});
-	chassis.waitUntilDone();
+	// 5. creep forward until the distance sensor sees the stack (gives up after 2 s)
+	const std::uint32_t searchStart = pros::millis();
+	while (pros::millis() - searchStart < 2000) {
+		const std::int32_t d = distanceSensor.get_distance();
+		if (d >= 0 && d <= pinAutonStopMm) break;
+		drivetrain.powerMotors(35, 35);
+		pros::delay(10);
+	}
+	drivetrain.powerMotors(0, 0);
 
-	// grab stack
+	// grab the stack and lift it
 	claw.setState(ClawState::grabbing);
 	claw.update();
-	moveLiftTo(liftGroundGrabPosition - 50, 800);
+	moveLiftTo(liftGroundGrabPosition - 100, 800);
 	wait(500);
-
-	// lift the stack up
-	moveLiftTo(1000, 1000);
-
-	// face the goal (lift keeps rising during the turn)
-	chassis.turnToHeading(-63, 2000);
 	moveLiftTo(1000, 1000);
 	lift.setState(LiftState::hold);
 	lift.update();
+
+	// 6. retrace: back up to the back-off spot, turn to face the goal, drive in
+	chassis.moveToPoint(backX - 3 * std::cos(goalRad), backY + 3 * std::sin(goalRad), 2000, {.forwards = false, .maxSpeed = 45});
+	chassis.waitUntilDone();
+	chassis.turnToHeading(atGoal.theta, 1000);
+	chassis.waitUntilDone();
+	chassis.moveToPoint(atGoal.x, atGoal.y, 1500, {.maxSpeed = 100, .minSpeed = 60});
 	chassis.waitUntilDone();
 
-	// drive to the goal
-	drivetrain.powerMotors(100, 100);
-	wait(800);
-	drivetrain.powerMotors(0, 0); // FIX: robot never stopped here before
-
-	// lower the lift
+	// 7. score the stack
 	moveLiftTo(450, 500);
-
-	// release the thing
 	claw.setState(ClawState::releasing);
 	claw.update();
-	wait(200);
-
-	// raise the lift back up
-	moveLiftTo(800, 500);
+	wait(300);
+	moveLiftTo(1200, 500);
 	lift.setState(LiftState::hold);
 	lift.update();
 	pivot.setState(PivotState::hold);
 	pivot.update();
+
+  chassis.moveToPoint(-0.3, 3.7, 500, {.maxSpeed = 50});
+	chassis.waitUntilDone();
+	chassis.turnToHeading(45, 1000);
+	chassis.waitUntilDone();
+
+	chassis.moveToPoint(18.2, 21.5, 1000);
+	chassis.waitUntilDone();
+	drivetrain.setBrakeMode(BrakeMode::Hold);
+
+	drivetrain.powerMotors(70, 0);
+	wait(500);
+	toggles.toggleOnce();
+	toggles.waitUntilDone();
+	toggles.toggleOnce();
+	toggles.waitUntilDone();
 }
 
 // Back Side: mirror of the Right Side (x -> -x, heading -> -heading)
@@ -380,6 +366,11 @@ void autonomous() {
 }
 
 void opcontrol() { // Driver control
+	// R1 scoring timer (internal - not settings)
+	double r1LiftTarget = 0;
+	std::uint32_t r1StartTime = 0;
+	bool r1Waiting = false;
+
 	lift.holdCurrentPosition();
 	pivot.holdCurrentPosition();
 	while (true) {
@@ -456,10 +447,12 @@ void opcontrol() { // Driver control
 				claw.update();                 							// start releasing right now
 				pros::delay(200);              // give the pin time to come out
 
-				// lift up to clear the pin (stay in place if already near the top, same rule as R1)
+				// lift up to clear the pin, capped at liftTopPosition
 				const double liftNow = lift.getPosition();
-				if (std::isfinite(liftNow) && liftNow <= liftNoRiseAbove) {
-					lift.setTarget(liftNow + liftManualScoreRise);
+				if (std::isfinite(liftNow)) {
+					double xTarget = liftNow + liftManualScoreRise;
+					if (xTarget > liftTopPosition) xTarget = liftTopPosition; // don't push past the top
+					if (xTarget > liftNow) lift.setTarget(xTarget);           // only ever go up
 				}
 			}
 		}
@@ -481,10 +474,12 @@ void opcontrol() { // Driver control
 		
 
 		// Score/Release the cup/pin
-		// Rises 100 to clear the pin, unless already near the top - then scores in place
+		// Rises liftR1ScoreRise to clear the pin, capped at liftTopPosition, never goes down
 		} else if (controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_R1)) {
 			const double liftNow = lift.getPosition();
-			r1LiftTarget = (liftNow > liftNoRiseAbove) ? liftNow : liftNow + 100;
+			r1LiftTarget = std::isfinite(liftNow) ? liftNow + liftR1ScoreRise : lift.getTarget();
+			if (r1LiftTarget > liftTopPosition) r1LiftTarget = liftTopPosition; // don't push past the top
+			if (std::isfinite(liftNow) && r1LiftTarget < liftNow) r1LiftTarget = liftNow; // never go DOWN to score
 			macros.cancel();
 			claw.setState(ClawState::releasing);   // claw lets go now
 			claw.update();
@@ -497,6 +492,21 @@ void opcontrol() { // Driver control
 		if (r1Waiting && pros::millis() - r1StartTime >= r1ArmDelayMs) {
 			r1Waiting = false;
 			macros.start(r1LiftTarget, pivotReleasePosition, ClawState::releasing);
+		}
+
+		// Driver hint: buzz once when a pin shows up in front of the distance sensor
+		static bool pinBuzzed = false;
+		static std::uint32_t pinLastSeen = 0;
+		const std::int32_t pinDistance = distanceSensor.get_distance();
+		const bool pinInRange = (pinDistance >= pinBuzzMin && pinDistance <= pinBuzzMax);
+		if (pinInRange) {
+			pinLastSeen = pros::millis();
+			if (!pinBuzzed) {
+				controller.rumble(".");   // one short buzz
+				pinBuzzed = true;
+			}
+		} else if (pinBuzzed && pros::millis() - pinLastSeen >= pinRearmMs) {
+			pinBuzzed = false;            // pin is really gone - ready for the next one
 		}
 
 		// Hold R2 to repeat full cycles; release finishes the current cycle.
