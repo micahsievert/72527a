@@ -158,7 +158,7 @@ std::uint32_t r1ArmDelayMs = 200;    // R1: lift + claw go first, arm moves this
 std::int32_t pinBuzzMin = 85;        // mm
 std::int32_t pinBuzzMax = 105;       // mm
 std::uint32_t pinRearmMs = 300;      // must be gone this long before it can buzz again
-std::int32_t pinAutonStopMm = 150;   // auton: stop at the stack once the sensor reads this close (mm)
+std::int32_t pinAutonStopMm = 155;   // auton: stop at the stack once the sensor reads this close (mm)
 
 // AUTONOMOUS // // AUTONOMOUS // AUTONOMOUS // AUTONOMOUS //
 // AUTONOMOUS // // AUTONOMOUS // AUTONOMOUS // AUTONOMOUS //
@@ -166,7 +166,7 @@ std::int32_t pinAutonStopMm = 150;   // auton: stop at the stack once the sensor
 // AUTONOMOUS // // AUTONOMOUS // AUTONOMOUS // AUTONOMOUS //
 
 // Pick which route runs: true = Right Side (original), false = Back Side (mirrored)
-constexpr bool RUN_RIGHT_SIDE = true;
+constexpr bool RUN_RIGHT_SIDE = false;
 
 // Right Side: the original route
 void rightSideAuton() {
@@ -176,8 +176,8 @@ void rightSideAuton() {
 
 	// 1. drive straight to the goal at 70 for 1 s, raising the pivot on the way
 	drivetrain.powerMotors(70, 70);
-	moveLiftAndPivot(300, pivotFlatPosition, 400);  // runs while the robot drives (takes ~0.4 s)
-	wait(600);                                      // 0.4 + 0.6 = 1 s of driving
+	moveLiftAndPivot(150, pivotFlatPosition, 400);  // runs while the robot drives (takes ~0.4 s)
+	wait(200);     //Shaved from 300                                 // 0.4 + 0.6 = 1 s of driving
 	drivetrain.powerMotors(0, 0);
 	const lemlib::Pose atGoal = chassis.getPose();  // remember where the goal is
 
@@ -185,8 +185,8 @@ void rightSideAuton() {
 	moveLiftTo(50, 500);
 	claw.setState(ClawState::releasing);
 	claw.update();
-	wait(500);
-	moveLiftTo(900, 800);                           // up to stack-grab height
+	wait(100);		//Shaved from 200
+	moveLiftTo(800, 800);                           // up to stack-grab height
 	lift.setState(LiftState::hold);
 	lift.update();
 	claw.setState(ClawState::off);
@@ -194,8 +194,8 @@ void rightSideAuton() {
 
 	// 3. back off 6 inches (straight back, same heading)
 	const float goalRad = lemlib::degToRad(atGoal.theta);
-	const float backX = atGoal.x - 7 * std::sin(goalRad);
-	const float backY = atGoal.y - 7 * std::cos(goalRad);
+	const float backX = atGoal.x - 7.8 * std::sin(goalRad);
+	const float backY = atGoal.y - 7.8 * std::cos(goalRad);
 	chassis.moveToPoint(backX, backY, 1000, {.forwards = false, .maxSpeed = 60});
 	chassis.waitUntilDone();
 
@@ -217,8 +217,8 @@ void rightSideAuton() {
 	claw.setState(ClawState::grabbing);
 	claw.update();
 	moveLiftTo(liftGroundGrabPosition - 100, 800);
-	wait(500);
-	moveLiftTo(1000, 1000);
+	wait(300);  //Shaved from 500	
+	moveLiftTo(1000, 800);
 	lift.setState(LiftState::hold);
 	lift.update();
 
@@ -235,126 +235,137 @@ void rightSideAuton() {
 	claw.setState(ClawState::releasing);
 	claw.update();
 	wait(300);
-	moveLiftTo(1200, 500);
+	moveLiftTo(1700, 500);
 	lift.setState(LiftState::hold);
 	lift.update();
 	pivot.setState(PivotState::hold);
 	pivot.update();
 
+	//Back off the goal and turn to face the general direction of the toggle
   chassis.moveToPoint(-0.3, 3.7, 500, {.maxSpeed = 50});
 	chassis.waitUntilDone();
-	chassis.turnToHeading(45, 1000);
+	chassis.turnToHeading(45, 700); //Shaved from 1000
 	chassis.waitUntilDone();
 
-	chassis.moveToPoint(18.2, 21.5, 1000);
-	chassis.waitUntilDone();
+	//Drive forward a little and turn to face the toggle
+	drivetrain.powerMotors(70, 70);
+	wait(600);
+	drivetrain.powerMotors(127, 0);
+	wait(500);		//Shaved from 800
+	drivetrain.powerMotors(0, 0);
 	drivetrain.setBrakeMode(BrakeMode::Hold);
+	
+	//Flip the toggle twice
+	wait(200);
+	toggles.toggleOnce();
+	toggles.waitUntilDone();
+	toggles.toggleOnce();
+	toggles.waitUntilDone();
 
-	drivetrain.powerMotors(70, 0);
-	wait(500);
-	toggles.toggleOnce();
-	toggles.waitUntilDone();
-	toggles.toggleOnce();
-	toggles.waitUntilDone();
+	//Back off the toggle for safety
+	drivetrain.powerMotors(-30, -30);
+	wait(300);
+	drivetrain.powerMotors(0, 0);
 }
 
 // Back Side: mirror of the Right Side (x -> -x, heading -> -heading)
 void backSideAuton() {
-	// set toggle round 1 in motion
-	toggles.toggleOnce();
-
-	// raise the pivot to flat position
-	moveLiftAndPivot(250, pivotFlatPosition, 400);
-
-	// make sure toggle round 1 is done
-	toggles.waitUntilDone();
-
-	// do toggle round 2
-	toggles.toggleOnce();
-	toggles.waitUntilDone();
-
-	// face the goal (mirrored: 50 -> -50)
-	chassis.turnToHeading(-50, 500);
-	chassis.waitUntilDone();
-
-	// turn on the claw
-	claw.setState(ClawState::grabbing);
+	// hold the preload
+	claw.setState(ClawState::off);
 	claw.update();
 
-	// Drive up to goal
-	drivetrain.powerMotors(63, 63);
-	wait(1000);
+	// 1. drive straight to the goal at 70, raising the pivot on the way
+	drivetrain.powerMotors(70, 70);
+	moveLiftAndPivot(150, pivotFlatPosition, 400);  // runs while the robot drives
+	wait(200);
 	drivetrain.powerMotors(0, 0);
+	const lemlib::Pose atGoal = chassis.getPose();  // remember where the goal is
 
-	// lower the lift to score the preload pin
-	moveLiftTo(20, 500);
-
-	// release the preload pin
+	// 2. score the preload
+	moveLiftTo(50, 500);
 	claw.setState(ClawState::releasing);
 	claw.update();
-	wait(500);
+	wait(100);
+	moveLiftTo(800, 800);                           // up to stack-grab height
+	lift.setState(LiftState::hold);
+	lift.update();
+	claw.setState(ClawState::off);
+	claw.update();
 
-	// Raise lift in case of being too low and descoring the scored pin
-	moveLiftTo(600, 800);
+	// 3. back off (straight back, same heading)
+	const float goalRad = lemlib::degToRad(atGoal.theta);
+	const float backX = atGoal.x - 7.8 * std::sin(goalRad);
+	const float backY = atGoal.y - 7.8 * std::cos(goalRad);
+	chassis.moveToPoint(backX, backY, 1000, {.forwards = false, .maxSpeed = 60});
+	chassis.waitUntilDone();
+
+	// 4. turn 90 degrees RIGHT (mirrored: -90 -> +90)
+	chassis.turnToHeading(atGoal.theta + 90, 1000);
+	chassis.waitUntilDone();
+
+	// 5. creep forward until the distance sensor sees the stack (gives up after 2 s)
+	const std::uint32_t searchStart = pros::millis();
+	while (pros::millis() - searchStart < 2000) {
+		const std::int32_t d = distanceSensor.get_distance();
+		if (d >= 0 && d <= pinAutonStopMm) break;
+		drivetrain.powerMotors(35, 35);
+		pros::delay(10);
+	}
+	drivetrain.powerMotors(0, 0);
+
+	// grab the stack and lift it
+	claw.setState(ClawState::grabbing);
+	claw.update();
+	moveLiftTo(liftGroundGrabPosition - 100, 800);
+	wait(300);
+	moveLiftTo(1000, 800);
 	lift.setState(LiftState::hold);
 	lift.update();
 
-	// // raise lift to height for grabbing next stack
-	// moveLiftTo(900, 800);
-	// lift.setState(LiftState::hold);
-	// lift.update();
+	// 6. retrace: back up to the back-off spot (aim 3 in short, on the stack side - mirrored), face the goal, drive in
+	chassis.moveToPoint(backX + 3 * std::cos(goalRad), backY - 3 * std::sin(goalRad), 2000, {.forwards = false, .maxSpeed = 45});
+	chassis.waitUntilDone();
+	chassis.turnToHeading(atGoal.theta, 1000);
+	chassis.waitUntilDone();
+	chassis.moveToPoint(atGoal.x, atGoal.y, 1500, {.maxSpeed = 100, .minSpeed = 60});
+	chassis.waitUntilDone();
 
-	// // turn off claw
-	// claw.setState(ClawState::off);
-	// claw.update();
+	// 7. score the stack
+	moveLiftTo(450, 500);
+	claw.setState(ClawState::releasing);
+	claw.update();
+	wait(300);
+	moveLiftTo(1700, 500);
+	lift.setState(LiftState::hold);
+	lift.update();
+	pivot.setState(PivotState::hold);
+	pivot.update();
 
-	// // back off goal
-	// driveRotations(-0.3, 63);
+	// back off the goal and turn toward the toggle (mirrored: x -0.3 -> 0.3, heading 45 -> -45)
+	chassis.moveToPoint(0.3, 3.7, 500, {.maxSpeed = 50});
+	chassis.waitUntilDone();
+	chassis.turnToHeading(-45, 700);
+	chassis.waitUntilDone();
 
-	// // face stack (mirrored)
-	// chassis.turnToPoint(-33.4, 13.3, 1000);
-	// chassis.waitUntilDone();
+	// drive forward a little and swing to face the toggle (mirrored: right side drives instead of left)
+	drivetrain.powerMotors(70, 70);
+	wait(600);
+	drivetrain.powerMotors(0, 127);
+	wait(500);
+	drivetrain.powerMotors(0, 0);
+	drivetrain.setBrakeMode(BrakeMode::Hold);
 
-	// // quick movement toward stack (mirrored)
-	// chassis.moveToPose(-26.3, 10.3, -63.8, 2000, {.maxSpeed = 50});
-	// chassis.waitUntilDone();
+	// flip the toggle twice
+	wait(200);
+	toggles.toggleOnce();
+	toggles.waitUntilDone();
+	toggles.toggleOnce();
+	toggles.waitUntilDone();
 
-	// // finer movement toward stack (mirrored)
-	// chassis.moveToPose(-32.8, 13.2, -64.9, 3000, {.maxSpeed = 10});
-	// chassis.waitUntilDone();
-
-	// // grab stack
-	// claw.setState(ClawState::grabbing);
-	// claw.update();
-	// moveLiftTo(liftGroundGrabPosition - 50, 800);
-	// wait(500);
-
-	// // lift the stack up
-	// moveLiftTo(1000, 1000);
-
-	// // face the goal (mirrored: -63 -> 63)
-	// chassis.turnToHeading(63, 2000);
-	// moveLiftTo(1000, 1000);
-	// lift.setState(LiftState::hold);
-	// lift.update();
-	// chassis.waitUntilDone();
-
-	// // drive to the goal
-	// drivetrain.powerMotors(100, 100);
-	// wait(800);
-	// drivetrain.powerMotors(0, 0);
-
-	// // lower the lift
-	// moveLiftTo(450, 500);
-
-	// // release the thing
-	// claw.setState(ClawState::releasing);
-	// claw.update();
-	// wait(200);
-
-	// // raise the lift back up
-	// moveLiftTo(800, 500);
-	
+	// back off the toggle for safety
+	drivetrain.powerMotors(-30, -30);
+	wait(300);
+	drivetrain.powerMotors(0, 0);
 }
 
 void autonomous() {
