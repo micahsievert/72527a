@@ -36,6 +36,11 @@ void Drivetrain::jiggleRobot() {
         powerMotors(-oscilationPower, -oscilationPower);
         pros::delay(static_cast<std::uint32_t>(timeInEachDirection));
     }
+
+    // Start the drive back up from 0 after a shift, so the rate limiter ramps it in gently
+    powerMotors(0, 0);
+    prevForward = 0;
+    prevTurn = 0;
 }
 
 void Drivetrain::setShifterState(ShifterState newState) {
@@ -126,6 +131,16 @@ std::pair<double, double> Drivetrain::normalizeMotorPowers(double left, double r
     return {normLeft,normRight};
 }
 
+// Rate limiter: moves a value from where it is now toward the target,
+// but only a little each loop, so the gears never get slammed
+double Drivetrain::slewStep(double current, double target, double accelStep, double decelStep) {
+    target = std::clamp(target, -127.0, 127.0);
+    // speeding up = moving away from 0 in the same direction; anything else is slowing down
+    const bool speedingUp = (std::abs(target) > std::abs(current)) && (target * current >= 0);
+    const double maxStep = speedingUp ? accelStep : decelStep;
+    const double change = std::clamp(target - current, -maxStep, maxStep);
+    return current + change;
+}
 
 void Drivetrain::setBrakeMode(BrakeMode mode) {
     switch (mode) {
@@ -207,6 +222,9 @@ void Drivetrain::simpleTank(double leftPower, double rightPower) {
 }
 
 void Drivetrain::simpleArcade(double forward, double turn) {
-    auto [leftPower, rightPower] = mixForwardAndTurn(forward, turn);
+    // Rate limit driving and turning separately, then mix them into left/right power
+    prevForward = slewStep(prevForward, forward, slewLateralAccel, slewLateralDecel);
+    prevTurn = slewStep(prevTurn, turn, slewTurnAccel, slewTurnDecel);
+    auto [leftPower, rightPower] = mixForwardAndTurn(prevForward, prevTurn);
     powerMotors(leftPower, rightPower);
 }

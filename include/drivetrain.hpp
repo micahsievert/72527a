@@ -44,10 +44,23 @@ private:
 
     ShifterState state = ShifterState::highSpeed;
 
-    double prevLeftPower = 0; // Don't edit
-    double prevRightPower = 0; // Don't edit
-    double slewAccel = 10; // OK to edit
-    double slewDecel = 20; // OK to edit
+    double prevForward = 0; // Don't edit
+    double prevTurn = 0;    // Don't edit
+    double slewStep(double current, double target, double accelStep, double decelStep);
+
+    // Lateral (forward / back) rate limit
+    double slewLateralAccelSeconds = 0.25; // OK to edit - seconds from stop to full speed
+    double slewLateralDecelSeconds = 0.0; // OK to edit - seconds from full speed to stop
+
+    double slewLateralAccel = 127.0 * 0.02 / slewLateralAccelSeconds; // Don't edit - calculated
+    double slewLateralDecel = 127.0 * 0.02 / slewLateralDecelSeconds; // Don't edit - calculated
+
+    // Turning rate limit
+    double slewTurnAccelSeconds = 0.3; // OK to edit - seconds from no turn to full turn
+    double slewTurnDecelSeconds = 0.0; // OK to edit - seconds from full turn to no turn
+
+    double slewTurnAccel = 127.0 * 0.02 / slewTurnAccelSeconds; // Don't edit - calculated
+    double slewTurnDecel = 127.0 * 0.02 / slewTurnDecelSeconds; // Don't edit - calculated
 
     double applyDeadband(double input);
     double applyCubicPowerRamp(double input);
